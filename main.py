@@ -12,12 +12,12 @@ import random
 import numpy as np
 
 seed = 0
-model_name = 'roberta_large'
+model_name = "FacebookAI/roberta-large"
 state_dim = 1024
 action_dim = 15
 hidden_dim = 600
 num_domain = 2
-num_episodes = 1000
+num_episodes = 30
 num_step = 2
 state_norm1 = Norm.Normalization(shape=state_dim)
 reward_norm1 = Norm.Normalization(shape=1)
@@ -32,12 +32,12 @@ entropy_coe = 0.012
 gamma = 0.98
 lamda = 0.95
 epsilon = 0.2
-batch_size = 32
+batch_size = 4
 use_orthogonal_init = True
 use_norm_state = True
 use_norm_reward = True
 use_eps = True
-way = 'SST-2'
+way = 'sst-2'
 random.seed(seed)
 np.random.seed(seed)
 torch.manual_seed(seed)

@@ -1,147 +1,83 @@
+import os
 import torch
-from torch.utils.data import DataLoader, SequentialSampler, RandomSampler
-from torch.utils.data import TensorDataset
-from transformers import RobertaTokenizer, RobertaModel
+from transformers import RobertaTokenizer
 
-device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-
-
-
-def env(batch_size, way, state_norm1,state_norm2, model_name, state_dim):
-    model_path = model_name
-    state_dim = state_dim
-    tokenizer = RobertaTokenizer.from_pretrained(model_path)
-    bert = RobertaModel.from_pretrained(model_path)
-    bert = bert.to(device)
-    for param in bert.parameters():
-        param.requires_grad = False
+def env(batch_size, way, state_norm1, state_norm2, model_name, state_dim):
+    print(f"Loading data for way = '{way}' ...")
+    
+    way_lower = way.lower()
+    if way_lower in ['sst-2', 'sst2', 'sst']:
+        data_path = '16-shot/sst-2/16-13/train.tsv'
+    elif way_lower in ['cr']:
+        data_path = '16-shot/cr/16-13/train.tsv'
+    elif way_lower in ['mr']:
+        data_path = '16-shot/mr/16-13/train.tsv'
+    else:
+        data_path = f'16-shot/{way}/16-13/train.tsv'
+    
+    print(f"Trying to load: {data_path}")
+    
+    if not os.path.exists(data_path):
+        raise FileNotFoundError(f"Data file not found: {data_path}")
+    
     train_text = []
     train_label = []
-    train_id = []
-    id_text = []
-    f = open('16-shot/cr/16-13/train.tsv', encoding='utf-8')
-    for line_counter, line in enumerate(f):
-        if line_counter != 0:
-            a = int(line.strip().split('\t')[1])
-            b = line.strip().split('\t')[0]
-            train_label.append(a)
-            if way == 'SST-2':
-                train_text.append('[CLS] [SST-2] [SEP] Review:' + b + ' Sentiment: <mask>.  [SEP]')
-                id_text.append(b)
-            train_id.append(line_counter - 1)
-    f.close()
-    f = open('16-shot/sst-2/16-13/train.tsv', encoding='utf-8')
-    for line_counter, line in enumerate(f):
-        if line_counter != 0:
-            a = int(line.strip().split('\t')[1])
-            b = line.strip().split('\t')[0]
-            train_label.append(a)
-            if way == 'SST-2':
-                train_text.append('[CLS] [SST-2] [SEP] Review:' + b + ' Sentiment: <mask>.  [SEP]')
-                id_text.append(b)
-            train_id.append(line_counter - 1)
-    f.close()
-    print(train_text[1])
-    print(id_text[1])
-    print(train_label[1])
-    print(train_id[1])
-    train_label = torch.tensor(train_label)
-    train_id = torch.tensor(train_id)
-    train_state, len_text = state(train_text, id_text, tokenizer, bert, state_dim, batch_size)
-    len_text = torch.tensor(len_text)
-    train_dataset = TensorDataset(train_state, train_label, train_id, len_text)
-    train_dataloader = DataLoader(
-        train_dataset,
-        shuffle=False,
-        sampler=SequentialSampler(train_dataset),
-        batch_size=batch_size
-    )
-    for step, batch in enumerate(train_dataloader):
-        states = batch[0].cpu()
-        for i in range(len(states)):
-           state_norm1(states[i])
-           state_norm2(states[i])
-    print('Finished_Make_TrainData ')
-    return train_dataloader, train_text, state_norm1, state_norm2, bert
-
-
-def state(text, id_tetx, tokenizer, bert, state_dim, batch_size):
-    input_ids = []
-    attention_masks = []
-    len_text = []
-    for sent in text:
-        encoded_dict = tokenizer.encode_plus(
-            sent,  # Sentence to encode.
-            add_special_tokens=False,  # Add '[CLS]' and '[SEP]'
-            max_length=512,  # Pad & truncate all sentences.
-            pad_to_max_length=True,
-            return_attention_mask=True,  # Construct attn. masks.
-            return_tensors='pt',  # Return pytorch tensors.
-            truncation=True
+    with open(data_path, encoding='utf-8') as f:
+        for line in f:
+            line = line.strip()
+            if not line: continue
+            parts = line.split('\t')
+            if len(parts) >= 2:
+                text = parts[0].strip()
+                try:
+                    label = int(parts[1].strip())
+                    train_text.append(text)
+                    train_label.append(label)
+                except:
+                    continue
+    
+    print(f"Successfully loaded {len(train_text)} examples.")
+    
+    if len(train_text) == 0:
+        raise ValueError(f"No valid examples in {data_path}")
+    
+    # Tokenization
+    tokenizer = RobertaTokenizer.from_pretrained("FacebookAI/roberta-large")
+    
+    input_ids_list = []
+    attention_mask_list = []
+    
+    for text in train_text:
+        encoded = tokenizer(
+            text,
+            add_special_tokens=True,
+            max_length=256,
+            padding='max_length',
+            truncation=True,
+            return_attention_mask=True,
+            return_tensors='pt'
         )
-        Prompt_list = encoded_dict['input_ids'].numpy().tolist()
-        Prompt_list = torch.tensor(Prompt_list)
-        input_ids.append(Prompt_list)
-        attention_masks.append(encoded_dict['attention_mask'])
-    input_ids = torch.cat(input_ids, dim=0)
-    attention_masks = torch.cat(attention_masks, dim=0)
-    dataset = TensorDataset(input_ids, attention_masks)
-    dataloader = DataLoader(
-        dataset,  # The training samples.
-        shuffle=False,
-        sampler=SequentialSampler(dataset),  # Select batches randomly
-        batch_size=batch_size  # Trains with this batch size.
-    )
-    states = torch.empty(batch_size, state_dim)
-    i = 0
-    with torch.no_grad():
-        for batch in dataloader:
-            input_ids = batch[0].to(device)
-            attention_masks = batch[1].to(device)
-            with torch.no_grad():
-                outputs = bert(input_ids, attention_masks)
-            a = outputs[0][:, 0, :]
-            if i == 0:
-                states = a
-            else:
-                states = torch.cat((states, a), 0)
-            i += 1
-    states = states
-
-    for sent in id_tetx:
-        encoded_dict = tokenizer.encode_plus(
-            sent,  # Sentence to encode.
-            add_special_tokens=False,  # Add '[CLS]' and '[SEP]'
-            max_length=512,  # Pad & truncate all sentences.
-            pad_to_max_length=True,
-            return_attention_mask=True,  # Construct attn. masks.
-            return_tensors='pt',  # Return pytorch tensors.
-            truncation=True
-        )
-        Prompt_list = encoded_dict['input_ids'].numpy().tolist()
-        Prompt_list = torch.tensor(Prompt_list)
-        len_text.append(torch.sum(Prompt_list != 1))
-
-    return states, len_text
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        input_ids_list.append(encoded['input_ids'])
+        attention_mask_list.append(encoded['attention_mask'])
+    
+    input_ids = torch.cat(input_ids_list, dim=0)
+    attention_mask = torch.cat(attention_mask_list, dim=0)
+    labels = torch.tensor(train_label)
+    
+    # Create batches - Convert to float32 for the policy network
+    train_dataloader = []
+    for i in range(0, len(train_text), batch_size):
+        start = i
+        end = i + batch_size
+        
+        batch_input = input_ids[start:end].float()           # ← Important: .float()
+        batch_mask = attention_mask[start:end].float()       # ← Important: .float()
+        batch_label = labels[start:end]
+        batch_len = torch.tensor([len(text) for text in train_text[start:end]], dtype=torch.float32)
+        
+        train_dataloader.append((batch_input, batch_mask, batch_label, batch_len))
+    
+    print(f"Created {len(train_dataloader)} batches with float32 dtype")
+    
+    bert_state = None
+    return train_dataloader, train_text, state_norm1, state_norm2, bert_state
